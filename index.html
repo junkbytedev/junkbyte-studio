@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#080a0b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Junkbyte Studio">
+  <title>Junkbyte Studio</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <img class="logo" src="logo.png" alt="Junkbyte">
+    <span class="tag">Studio</span>
+    <button class="run" id="runStatus" type="button" hidden></button>
+    <button class="icon-btn" id="openSettings" type="button" aria-label="Settings" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-1.7-1L15 3.5h-4L10.7 6a7 7 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 2.5h4l.3-2.5a7 7 0 0 0 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+    </button>
+  </header>
+
+  <!-- Setup: shown until a GitHub key is saved on this device -->
+  <main id="setup" class="setup" hidden>
+    <h1>Connect this device</h1>
+    <p>Junkbyte Studio posts through the private <b>junkbyte-announcer</b> repo. Paste a GitHub key once on each phone or computer. It stays on this device only.</p>
+    <ol class="steps">
+      <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub's new fine-grained token page</a>.</li>
+      <li>Name it <b>Junkbyte Studio</b> and set an expiration (a year is fine).</li>
+      <li>Under <b>Repository access</b>, pick <b>Only select repositories</b> and choose <b>junkbyte-announcer</b>.</li>
+      <li>Under <b>Permissions &gt; Repository permissions</b>, set <b>Contents</b> and <b>Actions</b> to <b>Read and write</b>.</li>
+      <li>Press <b>Generate token</b>, copy it, and paste it here.</li>
+    </ol>
+    <form id="setupForm" class="setup-form">
+      <label for="tokenInput">GitHub key</label>
+      <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required>
+      <button class="btn primary" type="submit">Connect</button>
+      <p class="msg" id="setupMsg" role="status"></p>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app" hidden>
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" data-tab="compose" class="on">Compose</button>
+      <button type="button" data-tab="queue">Scheduled <span class="count" id="queueCount"></span></button>
+      <button type="button" data-tab="history">Posted</button>
+    </nav>
+
+    <main class="grid">
+      <!-- Composer -->
+      <section class="panel compose" data-pane="compose">
+        <div class="panel-head">
+          <h2 id="composeTitle">New post</h2>
+          <select id="template" aria-label="Start from a template">
+            <option value="">Templates…</option>
+          </select>
+        </div>
+
+        <fieldset class="platforms">
+          <legend>Post to</legend>
+          <label class="chip"><input type="checkbox" id="toDiscord" checked><span>Discord</span></label>
+          <label class="chip"><input type="checkbox" id="toBluesky" checked><span>Bluesky</span></label>
+        </fieldset>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="text" id="textLabel">Message</label>
+            <span class="counter" id="discordCount"></span>
+          </div>
+          <textarea id="text" rows="8" placeholder="What's new? Links and #hashtags work."></textarea>
+        </div>
+
+        <label class="switch"><input type="checkbox" id="splitText"><span>Different text for Bluesky</span></label>
+
+        <div class="field" id="bskyField" hidden>
+          <div class="field-head">
+            <label for="bskyText">Bluesky text</label>
+          </div>
+          <textarea id="bskyText" rows="5" placeholder="Short version for Bluesky"></textarea>
+        </div>
+
+        <div class="field">
+          <div class="field-head"><span class="label">Picture or GIF</span><span class="hint" id="imageInfo"></span></div>
+          <div class="drop" id="drop">
+            <input type="file" id="imageInput" accept="image/png,image/jpeg,image/gif,image/webp">
+            <img id="imagePreview" alt="" hidden>
+            <span id="dropText">Tap to add, or drop a file here</span>
+            <button type="button" class="link-btn" id="removeImage" hidden>Remove</button>
+          </div>
+          <input id="imageAlt" type="text" placeholder="Describe the picture (needed for Bluesky)" hidden>
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <span class="label">Discord ping</span>
+            <div class="seg" id="ping" role="radiogroup">
+              <button type="button" data-v="none" class="on">None</button>
+              <button type="button" data-v="here">@here</button>
+              <button type="button" data-v="everyone">@everyone</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="label">When</span>
+            <div class="seg" id="whenMode" role="radiogroup">
+              <button type="button" data-v="now" class="on">Now</button>
+              <button type="button" data-v="later">Schedule</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field" id="whenField" hidden>
+          <label for="whenInput">Date and time (Central)</label>
+          <input id="whenInput" type="datetime-local" step="300">
+          <p class="hint">Goes out within the hour after this time.</p>
+        </div>
+
+        <div class="actions">
+          <button class="btn ghost" type="button" id="cancelEdit" hidden>Cancel edit</button>
+          <button class="btn primary" type="button" id="submit">Post now</button>
+        </div>
+        <p class="msg" id="composeMsg" role="status"></p>
+
+        <div class="elsewhere">
+          <span class="label">Also share on</span>
+          <div class="share-row">
+            <button type="button" class="btn small" data-share="instagram">Instagram</button>
+            <button type="button" class="btn small" data-share="tiktok">TikTok</button>
+            <button type="button" class="btn small" data-share="youtube">YouTube</button>
+          </div>
+          <p class="hint">Copies the text and opens the app. Those three don't allow free automatic posting.</p>
+        </div>
+      </section>
+
+      <!-- Previews -->
+      <section class="panel previews" data-pane="compose">
+        <h2>Preview</h2>
+        <article class="pv discord" id="pvDiscord">
+          <div class="pv-label">Discord · #announcements</div>
+          <div class="dc">
+            <img class="dc-av" src="icon-192.png" alt="">
+            <div class="dc-body">
+              <div class="dc-name">Junkbyte <span class="dc-bot">APP</span> <span class="dc-time">Today</span></div>
+              <div class="dc-text" id="pvDiscordText"></div>
+              <img class="pv-img" id="pvDiscordImg" alt="" hidden>
+            </div>
+          </div>
+        </article>
+        <article class="pv bsky" id="pvBsky">
+          <div class="pv-label">Bluesky · @junkbytedev.bsky.social <span class="counter" id="bskyCount"></span></div>
+          <div class="bs">
+            <img class="bs-av" src="icon-192.png" alt="">
+            <div class="bs-body">
+              <div class="bs-name">Junkbyte <span>@junkbytedev.bsky.social · now</span></div>
+              <div class="bs-text" id="pvBskyText"></div>
+              <img class="pv-img" id="pvBskyImg" alt="" hidden>
+            </div>
+          </div>
+        </article>
+        <p class="empty" id="pvEmpty" hidden>Pick at least one place to post.</p>
+      </section>
+
+      <!-- Scheduled -->
+      <section class="panel" data-pane="queue" hidden>
+        <div class="panel-head"><h2>Scheduled</h2><button class="btn small" type="button" data-refresh>Refresh</button></div>
+        <ul class="list" id="queueList"></ul>
+        <p class="empty" id="queueEmpty" hidden>Nothing scheduled. Posts you schedule show up here.</p>
+      </section>
+
+      <!-- Posted -->
+      <section class="panel" data-pane="history" hidden>
+        <div class="panel-head"><h2>Posted</h2><button class="btn small" type="button" data-refresh>Refresh</button></div>
+        <ul class="list" id="historyList"></ul>
+        <p class="empty" id="historyEmpty" hidden>Nothing posted yet.</p>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings dialog -->
+  <dialog id="settings">
+    <form method="dialog" class="dialog">
+      <h2>Settings</h2>
+      <p>Connected to <b id="repoName"></b> on this device.</p>
+      <p class="hint">The bot checks for scheduled posts once an hour. "Post now" sends within about a minute.</p>
+      <div class="actions">
+        <a class="btn small" id="repoLink" target="_blank" rel="noopener">Open repo</a>
+        <button class="btn small danger" type="button" id="disconnect">Disconnect this device</button>
+        <button class="btn primary small" value="close">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirm dialog -->
+  <dialog id="confirm">
+    <form method="dialog" class="dialog">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmText"></p>
+      <div class="actions">
+        <button class="btn ghost small" value="no">Cancel</button>
+        <button class="btn primary small" value="yes" id="confirmYes">Yes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
