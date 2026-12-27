@@ -68,24 +68,19 @@
           <legend>Post to</legend>
           <label class="chip"><input type="checkbox" id="toDiscord" checked><span>Discord</span></label>
           <label class="chip"><input type="checkbox" id="toBluesky" checked><span>Bluesky</span></label>
+          <label class="chip"><input type="checkbox" id="toX"><span>X</span></label>
+          <label class="chip"><input type="checkbox" id="toInstagram"><span>Instagram</span></label>
+          <label class="chip"><input type="checkbox" id="toTiktok"><span>TikTok</span></label>
         </fieldset>
 
         <div class="field">
           <div class="field-head">
             <label for="text" id="textLabel">Message</label>
-            <span class="counter" id="discordCount"></span>
           </div>
           <textarea id="text" rows="8" placeholder="What's new? Links and #hashtags work."></textarea>
         </div>
 
-        <label class="switch"><input type="checkbox" id="splitText"><span>Different text for Bluesky</span></label>
-
-        <div class="field" id="bskyField" hidden>
-          <div class="field-head">
-            <label for="bskyText">Bluesky text</label>
-          </div>
-          <textarea id="bskyText" rows="5" placeholder="Short version for Bluesky"></textarea>
-        </div>
+        <div id="ownTexts" class="own-texts"></div>
 
         <div class="field">
           <div class="field-head"><span class="label">Picture or GIF</span><span class="hint" id="imageInfo"></span></div>
@@ -119,7 +114,7 @@
         <div class="field" id="whenField" hidden>
           <label for="whenInput">Date and time (Central)</label>
           <input id="whenInput" type="datetime-local" step="300">
-          <p class="hint">Goes out within the hour after this time.</p>
+          <p class="hint">Can go out a few hours late, because GitHub skips some checks. When the minute matters, like a launch, use Now.</p>
         </div>
 
         <div class="actions">
@@ -129,38 +124,70 @@
         <p class="msg" id="composeMsg" role="status"></p>
 
         <div class="elsewhere">
-          <span class="label">Also share on</span>
+          <span class="label">Posting a video?</span>
           <div class="share-row">
-            <button type="button" class="btn small" data-share="instagram">Instagram</button>
-            <button type="button" class="btn small" data-share="tiktok">TikTok</button>
+            <button type="button" class="btn small" data-share="buffer">Buffer (X, Instagram, TikTok)</button>
             <button type="button" class="btn small" data-share="youtube">YouTube</button>
           </div>
-          <p class="hint">Copies the text and opens the app. Those three don't allow free automatic posting.</p>
+          <p class="hint">Copies your text and opens the site, where you add the video.</p>
         </div>
       </section>
 
       <!-- Previews -->
       <section class="panel previews" data-pane="compose">
         <h2>Preview</h2>
-        <article class="pv discord" id="pvDiscord">
-          <div class="pv-label">Discord · #announcements</div>
+        <article class="pv" id="pv-discord">
+          <div class="pv-label">Discord · #announcements <span class="counter"></span></div>
           <div class="dc">
             <img class="dc-av" src="icon-192.png" alt="">
             <div class="dc-body">
               <div class="dc-name">Junkbyte <span class="dc-bot">APP</span> <span class="dc-time">Today</span></div>
-              <div class="dc-text" id="pvDiscordText"></div>
-              <img class="pv-img" id="pvDiscordImg" alt="" hidden>
+              <div class="dc-text pv-text"></div>
+              <img class="pv-img" alt="" hidden>
             </div>
           </div>
         </article>
-        <article class="pv bsky" id="pvBsky">
-          <div class="pv-label">Bluesky · @junkbytedev.bsky.social <span class="counter" id="bskyCount"></span></div>
+        <article class="pv" id="pv-bluesky">
+          <div class="pv-label">Bluesky <span class="counter"></span></div>
           <div class="bs">
             <img class="bs-av" src="icon-192.png" alt="">
             <div class="bs-body">
               <div class="bs-name">Junkbyte <span>@junkbytedev.bsky.social · now</span></div>
-              <div class="bs-text" id="pvBskyText"></div>
-              <img class="pv-img" id="pvBskyImg" alt="" hidden>
+              <div class="bs-text pv-text"></div>
+              <img class="pv-img" alt="" hidden>
+            </div>
+          </div>
+        </article>
+        <article class="pv" id="pv-x">
+          <div class="pv-label">X <span class="counter"></span></div>
+          <div class="bs">
+            <img class="bs-av" src="icon-192.png" alt="">
+            <div class="bs-body">
+              <div class="bs-name">Junkbyte <span>@JunkbyteGames · now</span></div>
+              <div class="bs-text pv-text"></div>
+              <img class="pv-img" alt="" hidden>
+            </div>
+          </div>
+        </article>
+        <article class="pv" id="pv-instagram">
+          <div class="pv-label">Instagram <span class="counter"></span></div>
+          <div class="bs">
+            <img class="bs-av" src="icon-192.png" alt="">
+            <div class="bs-body">
+              <div class="bs-name">junkbytedev <span>now</span></div>
+              <div class="bs-text pv-text"></div>
+              <img class="pv-img" alt="" hidden>
+            </div>
+          </div>
+        </article>
+        <article class="pv" id="pv-tiktok">
+          <div class="pv-label">TikTok <span class="counter"></span></div>
+          <div class="bs">
+            <img class="bs-av" src="icon-192.png" alt="">
+            <div class="bs-body">
+              <div class="bs-name">Junkbyte <span>now</span></div>
+              <div class="bs-text pv-text"></div>
+              <img class="pv-img" alt="" hidden>
             </div>
           </div>
         </article>
@@ -188,7 +215,7 @@
     <form method="dialog" class="dialog">
       <h2>Settings</h2>
       <p>Connected to <b id="repoName"></b> on this device.</p>
-      <p class="hint">The bot checks for scheduled posts once an hour. "Post now" sends within about a minute.</p>
+      <p class="hint">"Post now" sends within about a minute. Scheduled posts can go out a few hours late. X, Instagram and TikTok go through Buffer.</p>
       <div class="actions">
         <a class="btn small" id="repoLink" target="_blank" rel="noopener">Open repo</a>
         <button class="btn small danger" type="button" id="disconnect">Disconnect this device</button>

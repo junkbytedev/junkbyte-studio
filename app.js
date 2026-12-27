@@ -7,9 +7,18 @@
   const KEY = "jb-studio-token";
   const DRAFT = "jb-studio-draft";
   const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const BSKY_LIMIT = 300;
-  const DISCORD_LIMIT = 2000;
   const BSKY_IMAGE_LIMIT = 1_000_000;
+
+  // Everywhere a post can go. `text` is this network's own text box, `auto` turns the
+  // main message into a version that suits it, `count` measures it the way it does.
+  const NETS = [
+    { id: "discord", label: "Discord", to: "toDiscord", limit: 2000, count: (t) => t.length, auto: (t) => t },
+    { id: "bluesky", label: "Bluesky", to: "toBluesky", limit: 300, count: (t) => graphemes(bskyVisible(t)), auto: (t) => plain(t, "bluesky") },
+    { id: "x", label: "X", to: "toX", limit: 280, count: (t) => xLength(t), auto: (t) => plain(t, "x") },
+    { id: "instagram", label: "Instagram", to: "toInstagram", limit: 2200, count: (t) => captionLength(t), auto: (t) => caption(t), photo: true },
+    { id: "tiktok", label: "TikTok", to: "toTiktok", limit: 4000, count: (t) => captionLength(t), auto: (t) => caption(t), photo: true },
+  ];
+  const netLabel = (id) => (NETS.find((n) => n.id === id) || { label: id }).label;
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -36,6 +45,24 @@
   const seg = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("en", { granularity: "grapheme" }) : null;
   const graphemes = (t) => (seg ? [...seg.segment(t)].length : [...t].length);
   const bskyVisible = (t) => t.replace(URL_RE, shortenUrl);
+  // X counts every link as 23 characters, and emoji and most non-Latin characters as 2.
+  function xLength(t) {
+    const s = t.replace(URL_RE, "x".repeat(23));
+    let n = 0;
+    for (const g of seg ? [...seg.segment(s)].map((x) => x.segment) : [...s]) {
+      if (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(g)) { n += 2; continue; }
+      for (const ch of g) {
+        const c = ch.codePointAt(0);
+        n += c <= 4351 || (c >= 8192 && c <= 8205) || (c >= 8208 && c <= 8223) || (c >= 8242 && c <= 8247) ? 1 : 2;
+      }
+    }
+    return n;
+  }
+  const captionLength = (t) => t.length + (t.match(/\n/g) || []).length;
+  // Only Discord shows **bold**, and links should credit the right network in Steam's UTM report.
+  const plain = (t, source) => t.replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1").replace(/utm_source=discord/g, `utm_source=${source}`);
+  // Links can't be tapped in Instagram and TikTok captions, so drop the tracking part and keep them short.
+  const caption = (t) => plain(t, "").replace(URL_RE, (u) => u.split("?")[0]);
 
   function linkify(escaped, shorten) {
     return escaped.replace(/https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,!?:;]/g, (u) => {
@@ -51,9 +78,10 @@
     return h;
   }
   function bskyHtml(text) {
-    let h = linkify(esc(text), true);
-    h = h.replace(/(^|\s)(#[\p{L}\p{N}_]+)/gu, '$1<a href="#">$2</a>');
-    return h;
+    return tagHtml(linkify(esc(text), true));
+  }
+  function tagHtml(h) {
+    return h.replace(/(^|\s)(#[\p{L}\p{N}_]+)/gu, '$1<span class="tagged">$2</span>');
   }
 
   function zoneParts(date) {
@@ -110,21 +138,20 @@
     const sections = {};
     let cur = null;
     for (const line of m[2].split("\n")) {
-      const h = line.match(/^##\s+(discord|bluesky)\s*$/i);
+      const h = line.match(/^##\s+(discord|bluesky|x|instagram|tiktok)\s*$/i);
       if (h) { cur = h[1].toLowerCase(); sections[cur] = []; } else if (cur) sections[cur].push(line);
     }
     const text = {};
     for (const [k, v] of Object.entries(sections)) { const t = v.join("\n").trim(); if (t) text[k] = t; }
     return { meta, text, when: meta.when ? parseWhen(meta.when) : new Date(NaN) };
   }
-  function buildPost({ when, ping, image, imageAlt, discord, bluesky }) {
+  function buildPost({ when, ping, image, imageAlt, text }) {
     const lines = ["---", `when: ${when}`];
     if (ping && ping !== "none") lines.push(`ping: ${ping}`);
     if (image) lines.push(`image: ${image}`);
     if (image && imageAlt) lines.push(`image_alt: ${imageAlt.replace(/\s+/g, " ").trim()}`);
     lines.push("---");
-    if (discord) lines.push("## Discord", discord.trim(), "");
-    if (bluesky) lines.push("## Bluesky", bluesky.trim(), "");
+    for (const n of NETS) if (text[n.id]) lines.push(`## ${n.label}`, text[n.id].trim(), "");
     return lines.join("\n");
   }
 
@@ -201,8 +228,9 @@
     e.target.value = "";
     if (!t) return;
     $("text").value = t.discord;
-    $("bskyText").value = t.bluesky;
-    $("splitText").checked = true;
+    clearOwnText();
+    setOwnText("bluesky", t.bluesky);
+    setOwnText("x", t.bluesky.replace(/utm_source=bluesky/g, "utm_source=x"));
     refresh();
     $("text").focus();
   });
@@ -226,31 +254,47 @@
   segButtons("ping", "ping");
   segButtons("whenMode", "whenMode");
 
-  function values() {
-    const discordOn = $("toDiscord").checked, bskyOn = $("toBluesky").checked;
-    const main = $("text").value.trim();
-    const split = $("splitText").checked;
-    return {
-      discordOn, bskyOn, split,
-      discord: discordOn ? main : "",
-      bluesky: bskyOn ? (split ? $("bskyText").value.trim() : forBluesky(main)) : "",
-    };
+  // One text box per network, used only when "Different text" is ticked for it.
+  $("ownTexts").innerHTML = NETS.slice(1).map((n) => `
+    <div class="field own" id="own-${n.id}" hidden>
+      <label class="switch"><input type="checkbox" id="split-${n.id}"><span>Different text for ${n.label}</span></label>
+      <textarea id="text-${n.id}" rows="4" aria-label="${n.label} text" hidden></textarea>
+    </div>`).join("");
+  function setOwnText(id, text) {
+    $(`split-${id}`).checked = true;
+    $(`text-${id}`).value = text;
+  }
+  function clearOwnText() {
+    for (const n of NETS.slice(1)) { $(`split-${n.id}`).checked = false; $(`text-${n.id}`).value = ""; }
   }
 
-  // Shared text: Bluesky shows no **bold**, and its links should credit Bluesky in Steam's UTM report.
-  function forBluesky(t) {
-    return t.replace(/\*\*(.+?)\*\*/g, "$1").replace(/__(.+?)__/g, "$1").replace(/utm_source=discord/g, "utm_source=bluesky");
+  // The networks ticked, and the text each one gets
+  function values() {
+    const main = $("text").value.trim();
+    const on = NETS.filter((n) => $(n.to).checked);
+    const text = {};
+    for (const n of on) {
+      // Discord always uses the main box. The first network does too when Discord is off.
+      const own = n.id !== "discord" && on[0] !== n && $(`split-${n.id}`).checked;
+      text[n.id] = own ? $(`text-${n.id}`).value.trim() : n.auto(main);
+    }
+    return { main, on, text };
   }
 
   function problems(v) {
     const out = [];
-    if (!v.discordOn && !v.bskyOn) out.push("Pick Discord, Bluesky or both.");
-    if (v.discordOn && !v.discord) out.push("Write the message.");
-    if (v.bskyOn && !v.bluesky) out.push(v.split ? "Write the Bluesky text." : "Write the message.");
-    if (v.discord.length > DISCORD_LIMIT) out.push(`Discord text is over ${DISCORD_LIMIT} characters.`);
-    if (v.bluesky && graphemes(bskyVisible(v.bluesky)) > BSKY_LIMIT) out.push(`Bluesky text is over ${BSKY_LIMIT} characters. Tick "Different text for Bluesky" to write a shorter one.`);
-    if (state.image && v.bskyOn && !$("imageAlt").value.trim()) out.push("Describe the picture for Bluesky.");
-    if (state.image && state.image.blob && v.bskyOn && state.image.blob.size > BSKY_IMAGE_LIMIT) out.push("The picture is over 1 MB, which Bluesky refuses. Use a smaller GIF.");
+    const bskyOn = v.on.some((n) => n.id === "bluesky");
+    if (!v.on.length) out.push("Pick at least one place to post.");
+    for (const n of v.on) {
+      if (!v.text[n.id]) out.push(v.main ? `Write the ${n.label} text.` : "Write the message.");
+      const over = n.count(v.text[n.id]) - n.limit;
+      if (over > 0) out.push(`${n.label} text is ${over} characters too long. Shorten it, or give ${n.label} its own text.`);
+    }
+    const photo = v.on.filter((n) => n.photo).map((n) => n.label).join(" and ");
+    if (photo && !state.image) out.push(`Add a picture for ${photo}.`);
+    if (photo && state.image && /gif$/i.test(state.image.type || state.image.path || "")) out.push(`${photo} can't take a GIF. Use a JPG or PNG, or untick ${photo}.`);
+    if (state.image && bskyOn && !$("imageAlt").value.trim()) out.push("Describe the picture for Bluesky.");
+    if (state.image && state.image.blob && bskyOn && state.image.blob.size > BSKY_IMAGE_LIMIT) out.push("The picture is over 1 MB, which Bluesky refuses. Use a smaller GIF.");
     if (state.whenMode === "later") {
       const w = $("whenInput").value;
       if (!w) out.push("Pick a date and time.");
@@ -261,45 +305,55 @@
 
   function refresh() {
     const v = values();
-    $("bskyField").hidden = !$("splitText").checked || !v.bskyOn;
-    $("splitText").closest(".switch").hidden = !(v.discordOn && v.bskyOn);
-    $("textLabel").textContent = v.discordOn && v.bskyOn && !$("splitText").checked ? "Message (both)" : v.discordOn ? "Discord message" : "Bluesky message";
+    const lead = v.on[0];
+    for (const n of NETS.slice(1)) {
+      $(`own-${n.id}`).hidden = !v.on.includes(n) || n === lead;
+      const box = $(`text-${n.id}`), split = $(`split-${n.id}`).checked;
+      box.hidden = !split;
+      // Start its own text from the main message instead of an empty box
+      if (split && !box.value && document.activeElement === $(`split-${n.id}`)) box.value = n.auto(v.main);
+    }
+    $("textLabel").textContent = v.on.length > 1 ? "Message" : lead ? `${lead.label} message` : "Message";
     $("whenField").hidden = state.whenMode !== "later";
     if (state.whenMode === "later" && !$("whenInput").value) {
       const d = new Date(Date.now() + 3.6e6);
       d.setMinutes(0, 0, 0);
       $("whenInput").value = toLocalInput(d);
     }
-    // counters
-    const dc = $("discordCount");
-    dc.textContent = v.discordOn ? `${v.discord.length} / ${DISCORD_LIMIT}` : "";
-    dc.classList.toggle("over", v.discord.length > DISCORD_LIMIT);
-    const bn = v.bluesky ? graphemes(bskyVisible(v.bluesky)) : 0;
-    const bc = $("bskyCount");
-    bc.textContent = `${bn} / ${BSKY_LIMIT}`;
-    bc.classList.toggle("over", bn > BSKY_LIMIT);
-    // previews
-    $("pvDiscord").hidden = !v.discordOn;
-    $("pvBsky").hidden = !v.bskyOn;
-    $("pvEmpty").hidden = v.discordOn || v.bskyOn;
-    $("pvDiscordText").innerHTML = v.discord ? discordHtml(v.discord, state.ping) : '<span style="color:#949ba4">Your message shows here.</span>';
-    $("pvBskyText").innerHTML = v.bluesky ? bskyHtml(v.bluesky) : '<span style="color:#6f869f">Your post shows here.</span>';
+    const text = values().text;
+    // previews, each with its own counter
     const imgUrl = state.image && state.image.url;
-    for (const id of ["pvDiscordImg", "pvBskyImg"]) { $(id).hidden = !imgUrl; if (imgUrl) $(id).src = imgUrl; }
+    for (const n of NETS) {
+      const card = $(`pv-${n.id}`), t = text[n.id];
+      card.hidden = !v.on.includes(n);
+      if (card.hidden) continue;
+      const used = t ? n.count(t) : 0;
+      const counter = card.querySelector(".counter");
+      counter.textContent = `${used} / ${n.limit}`;
+      counter.classList.toggle("over", used > n.limit);
+      card.querySelector(".pv-text").innerHTML = !t ? '<span class="pv-hint">Your post shows here.</span>' :
+        n.id === "discord" ? discordHtml(t, state.ping) : n.photo ? tagHtml(esc(t)) : bskyHtml(t);
+      const img = card.querySelector(".pv-img");
+      img.hidden = !imgUrl;
+      if (imgUrl) img.src = imgUrl;
+    }
+    $("pvEmpty").hidden = v.on.length > 0;
     $("imageAlt").hidden = !state.image;
     $("submit").textContent = state.editing ? "Save changes" : state.whenMode === "now" ? "Post now" : "Schedule";
     saveDraft();
   }
-  for (const id of ["text", "bskyText", "imageAlt", "whenInput"]) $(id).addEventListener("input", refresh);
-  for (const id of ["toDiscord", "toBluesky", "splitText"]) $(id).addEventListener("change", refresh);
+  for (const id of ["text", "imageAlt", "whenInput"]) $(id).addEventListener("input", refresh);
+  $("ownTexts").addEventListener("input", refresh);
+  for (const n of NETS) $(n.to).addEventListener("change", refresh);
 
   // Drafts survive a closed tab on this device
   function saveDraft() {
     if (state.editing) return;
     try {
       localStorage.setItem(DRAFT, JSON.stringify({
-        text: $("text").value, bsky: $("bskyText").value, split: $("splitText").checked,
-        d: $("toDiscord").checked, b: $("toBluesky").checked, ping: state.ping, alt: $("imageAlt").value,
+        text: $("text").value, on: NETS.filter((n) => $(n.to).checked).map((n) => n.id),
+        own: Object.fromEntries(NETS.slice(1).filter((n) => $(`split-${n.id}`).checked).map((n) => [n.id, $(`text-${n.id}`).value])),
+        ping: state.ping, alt: $("imageAlt").value,
       }));
     } catch {}
   }
@@ -307,8 +361,9 @@
     try {
       const d = JSON.parse(localStorage.getItem(DRAFT) || "null");
       if (!d) return;
-      $("text").value = d.text || ""; $("bskyText").value = d.bsky || ""; $("splitText").checked = !!d.split;
-      $("toDiscord").checked = d.d !== false; $("toBluesky").checked = d.b !== false;
+      $("text").value = d.text || "";
+      if (d.on) for (const n of NETS) $(n.to).checked = d.on.includes(n.id);
+      for (const [id, t] of Object.entries(d.own || {})) setOwnText(id, t);
       $("imageAlt").value = d.alt || "";
       setSeg("ping", "ping", d.ping || "none");
     } catch {}
@@ -328,6 +383,22 @@
       if (blob.size <= BSKY_IMAGE_LIMIT * 0.95 || scale < 0.3) return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
       if (q <= 0.6) { scale *= 0.8; q = 0.9; }
     }
+  }
+  // Instagram and TikTok take JPGs, and Instagram refuses pictures wider than 1.91:1 or
+  // taller than 4:5, so convert and add ink-coloured edges when a picture needs it.
+  async function fitPhoto(file) {
+    const bmp = await createImageBitmap(file);
+    const ratio = bmp.width / bmp.height;
+    if (file.type === "image/jpeg" && ratio <= 1.9 && ratio >= 0.8) return file;
+    const c = document.createElement("canvas");
+    c.width = ratio < 0.8 ? Math.ceil(bmp.height * 0.8) : bmp.width;
+    c.height = ratio > 1.9 ? Math.ceil(bmp.width / 1.9) : bmp.height;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#080a0b";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, Math.round((c.width - bmp.width) / 2), Math.round((c.height - bmp.height) / 2));
+    const blob = await new Promise((done) => c.toBlob(done, "image/jpeg", 0.92));
+    return shrinkImage(new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }));
   }
   async function setImage(file) {
     if (!file) return;
@@ -386,20 +457,24 @@
       let imagePath = state.image && state.image.path;
       if (state.image && state.image.blob) {
         showMsg("Uploading picture…");
+        if (v.on.some((n) => n.photo)) {
+          const f = await fitPhoto(state.image.blob);
+          state.image = { ...state.image, blob: f, name: f.name, type: f.type };
+        }
         const stamp = toLocalInput(new Date()).replace(/[-:T]/g, "");
         imagePath = `images/${stamp}-${slug(state.image.name.replace(/\.\w+$/, ""))}.${state.image.type.split("/")[1].replace("jpeg", "jpg")}`;
         const bytes = new Uint8Array(await state.image.blob.arrayBuffer());
         await putFile(imagePath, b64FromBytes(bytes), `Add image ${imagePath}`);
       }
-      const content = buildPost({ when, ping: v.discordOn ? state.ping : "none", image: imagePath, imageAlt: $("imageAlt").value, discord: v.discord, bluesky: v.bluesky });
-      const file = state.editing ? state.editing.file : `${toLocalInput(whenDate).replace("T", "-").replace(":", "")}-${slug(v.discord || v.bluesky)}.md`;
+      const content = buildPost({ when, ping: v.text.discord ? state.ping : "none", image: imagePath, imageAlt: $("imageAlt").value, text: v.text });
+      const file = state.editing ? state.editing.file : `${toLocalInput(whenDate).replace("T", "-").replace(":", "")}-${slug(v.main)}.md`;
       showMsg(now ? "Sending…" : "Scheduling…");
       await putFile(`posts/${file}`, b64FromText(content), `${state.editing ? "Edit" : now ? "Post" : "Schedule"} ${file}`, state.editing && state.editing.sha);
       const wasEditing = !!state.editing;
       resetComposer();
       if (now) {
-        showMsg("Sent to the bot. It usually posts within a minute.", "good");
-        watchPosted(file, Object.keys({ ...(v.discord ? { discord: 1 } : {}), ...(v.bluesky ? { bluesky: 1 } : {}) }));
+        showMsg("Sent to the bot. It usually posts within a minute or two.", "good");
+        watchPosted(file, Object.keys(v.text));
       } else {
         showMsg(`${wasEditing ? "Saved" : "Scheduled"} for ${fmtWhen(whenDate)} Central.`, "good");
         toast(wasEditing ? "Changes saved" : "Scheduled");
@@ -426,7 +501,7 @@
         const done = channels.filter((c) => posted[file] && posted[file][c]);
         if (done.length === channels.length) {
           state.posted = posted;
-          showMsg(`Posted to ${channels.map(cap).join(" and ")}.`, "good");
+          showMsg(`Posted to ${channels.map(netLabel).join(", ")}.`, "good");
           toast("Posted");
           loadAll().catch(() => {});
           return;
@@ -440,8 +515,8 @@
     state.editing = null;
     $("composeTitle").textContent = "New post";
     $("cancelEdit").hidden = true;
-    $("text").value = ""; $("bskyText").value = ""; $("imageAlt").value = "";
-    $("splitText").checked = false;
+    $("text").value = ""; $("imageAlt").value = "";
+    clearOwnText();
     clearImage();
     setSeg("ping", "ping", "none");
     setSeg("whenMode", "whenMode", "now");
@@ -464,20 +539,18 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
   }
-  const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
-  // Share to apps that don't allow free auto-posting
+  // Videos: copy the text and open an app that takes them
   const shareTargets = {
-    instagram: "https://www.instagram.com/",
-    tiktok: "https://www.tiktok.com/upload",
+    buffer: "https://publish.buffer.com/",
     youtube: "https://studio.youtube.com/",
   };
   document.querySelector(".share-row").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-share]");
     if (!b) return;
     const v = values();
-    const text = $("splitText").checked ? $("bskyText").value : $("text").value;
-    const copying = navigator.clipboard ? navigator.clipboard.writeText(text || v.discord) : Promise.reject();
+    const text = caption(v.main);
+    const copying = navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject();
     window.open(shareTargets[b.dataset.share], "_blank", "noopener");
     try { await copying; toast("Text copied"); } catch { toast("Couldn't copy. Select the text and copy it."); }
   });
@@ -507,11 +580,11 @@
     const s = state.posted[p.file] || {};
     const when = done ? new Date(lastPostedAt(p)) : p.post.when;
     const overdue = !done && when < Date.now();
-    const text = p.post.text.discord || p.post.text.bluesky || "";
+    const text = Object.values(p.post.text)[0] || "";
     const badges = channelsOf(p).map((c) => {
       const rec = s[c];
-      if (rec && rec.url && /^https:\/\//.test(rec.url)) return `<a class="badge done" href="${esc(rec.url)}" target="_blank" rel="noopener">${cap(c)} ✓</a>`;
-      return `<span class="badge${rec ? " done" : ""}">${cap(c)}${rec ? " ✓" : ""}</span>`;
+      if (rec && rec.url && /^https:\/\//.test(rec.url)) return `<a class="badge done" href="${esc(rec.url)}" target="_blank" rel="noopener">${netLabel(c)} ✓</a>`;
+      return `<span class="badge${rec ? " done" : ""}">${netLabel(c)}${rec ? " ✓" : ""}</span>`;
     }).join("");
     const extra = [p.post.meta.ping && p.post.meta.ping !== "none" ? `<span class="badge">@${esc(p.post.meta.ping)}</span>` : "", p.post.meta.image ? '<span class="badge">Picture</span>' : ""].join("");
     const actions = done ? "" : `<div class="actions">
@@ -548,7 +621,7 @@
         const m = p.post.meta;
         const content = buildPost({
           when: new Date().toISOString().replace(/\.\d+Z$/, "Z"), ping: m.ping, image: m.image, imageAlt: m.image_alt,
-          discord: p.post.text.discord, bluesky: p.post.text.bluesky,
+          text: p.post.text,
         });
         await putFile(`posts/${p.file}`, b64FromText(content), `Post ${p.file} now`, p.sha);
         toast("Sent to the bot");
@@ -563,12 +636,11 @@
     state.editing = { file: p.file, sha: p.sha };
     $("composeTitle").textContent = "Edit scheduled post";
     $("cancelEdit").hidden = false;
-    $("toDiscord").checked = !!t.discord;
-    $("toBluesky").checked = !!t.bluesky;
-    $("text").value = t.discord || t.bluesky || "";
-    const split = !!(t.discord && t.bluesky && t.discord !== t.bluesky);
-    $("splitText").checked = split;
-    $("bskyText").value = split ? t.bluesky : "";
+    const used = NETS.filter((n) => t[n.id]);
+    for (const n of NETS) $(n.to).checked = used.includes(n);
+    $("text").value = t[used[0].id];
+    clearOwnText();
+    for (const n of used.slice(1)) if (t[n.id] !== n.auto(t[used[0].id])) setOwnText(n.id, t[n.id]);
     clearImage();
     if (p.post.meta.image) {
       state.image = { path: p.post.meta.image, url: "" };
