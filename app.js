@@ -145,11 +145,14 @@
     for (const [k, v] of Object.entries(sections)) { const t = v.join("\n").trim(); if (t) text[k] = t; }
     return { meta, text, when: meta.when ? parseWhen(meta.when) : new Date(NaN) };
   }
-  function buildPost({ when, ping, image, imageAlt, text }) {
+  // Lines the bot understands but this page can't edit, so saving a post keeps them.
+  const KEPT = ["video", "video_tall", "video_alt", "needs_steam_release"];
+  function buildPost({ when, ping, image, imageAlt, text, kept = {} }) {
     const lines = ["---", `when: ${when}`];
     if (ping && ping !== "none") lines.push(`ping: ${ping}`);
     if (image) lines.push(`image: ${image}`);
     if (image && imageAlt) lines.push(`image_alt: ${imageAlt.replace(/\s+/g, " ").trim()}`);
+    for (const key of KEPT) if (kept[key]) lines.push(`${key}: ${kept[key]}`);
     lines.push("---");
     for (const n of NETS) if (text[n.id]) lines.push(`## ${n.label}`, text[n.id].trim(), "");
     return lines.join("\n");
@@ -291,7 +294,8 @@
       if (over > 0) out.push(`${n.label} text is ${over} characters too long. Shorten it, or give ${n.label} its own text.`);
     }
     const photo = v.on.filter((n) => n.photo).map((n) => n.label).join(" and ");
-    if (photo && !state.image) out.push(`Add a picture for ${photo}.`);
+    const kept = state.editing?.meta || {};
+    if (photo && !state.image && !kept.video && !kept.video_tall) out.push(`Add a picture for ${photo}.`);
     if (photo && state.image && /gif$/i.test(state.image.type || state.image.path || "")) out.push(`${photo} can't take a GIF. Use a JPG or PNG, or untick ${photo}.`);
     if (state.image && bskyOn && !$("imageAlt").value.trim()) out.push("Describe the picture for Bluesky.");
     if (state.image && state.image.blob && bskyOn && state.image.blob.size > BSKY_IMAGE_LIMIT) out.push("The picture is over 1 MB, which Bluesky refuses. Use a smaller GIF.");
@@ -466,7 +470,7 @@
         const bytes = new Uint8Array(await state.image.blob.arrayBuffer());
         await putFile(imagePath, b64FromBytes(bytes), `Add image ${imagePath}`);
       }
-      const content = buildPost({ when, ping: v.text.discord ? state.ping : "none", image: imagePath, imageAlt: $("imageAlt").value, text: v.text });
+      const content = buildPost({ when, ping: v.text.discord ? state.ping : "none", image: imagePath, imageAlt: $("imageAlt").value, text: v.text, kept: state.editing?.meta });
       const file = state.editing ? state.editing.file : `${toLocalInput(whenDate).replace("T", "-").replace(":", "")}-${slug(v.main)}.md`;
       showMsg(now ? "Sending…" : "Scheduling…");
       await putFile(`posts/${file}`, b64FromText(content), `${state.editing ? "Edit" : now ? "Post" : "Schedule"} ${file}`, state.editing && state.editing.sha);
@@ -498,7 +502,7 @@
       try {
         const f = await gh("/contents/posted.json", { allow404: true });
         const posted = f ? JSON.parse(textFromB64(f.content)) : {};
-        const done = channels.filter((c) => posted[file] && posted[file][c]);
+        const done = channels.filter((c) => posted[file] && posted[file][c] && !posted[file][c].due);
         if (done.length === channels.length) {
           state.posted = posted;
           showMsg(`Posted to ${channels.map(netLabel).join(", ")}.`, "good");
@@ -560,7 +564,7 @@
   function channelsOf(p) { return Object.keys(p.post.text); }
   function isDone(p) {
     const s = state.posted[p.file] || {};
-    return channelsOf(p).every((c) => s[c]);
+    return channelsOf(p).every((c) => s[c] && !s[c].due);
   }
 
   function renderLists() {
@@ -584,9 +588,12 @@
     const badges = channelsOf(p).map((c) => {
       const rec = s[c];
       if (rec && rec.url && /^https:\/\//.test(rec.url)) return `<a class="badge done" href="${esc(rec.url)}" target="_blank" rel="noopener">${netLabel(c)} ✓</a>`;
+      // Handed to Buffer, which posts it at the set time.
+      if (rec && rec.due) return `<span class="badge">${netLabel(c)}: in Buffer</span>`;
       return `<span class="badge${rec ? " done" : ""}">${netLabel(c)}${rec ? " ✓" : ""}</span>`;
     }).join("");
-    const extra = [p.post.meta.ping && p.post.meta.ping !== "none" ? `<span class="badge">@${esc(p.post.meta.ping)}</span>` : "", p.post.meta.image ? '<span class="badge">Picture</span>' : ""].join("");
+    const extra = [p.post.meta.ping && p.post.meta.ping !== "none" ? `<span class="badge">@${esc(p.post.meta.ping)}</span>` : "", p.post.meta.video || p.post.meta.video_tall ? '<span class="badge">Video</span>' : p.post.meta.image ? '<span class="badge">Picture</span>' : "",
+      p.post.meta.needs_steam_release ? '<span class="badge">After Steam release</span>' : ""].join("");
     const actions = done ? "" : `<div class="actions">
         <button class="btn small" data-act="edit" data-file="${esc(p.file)}">Edit</button>
         <button class="btn small" data-act="now" data-file="${esc(p.file)}">Post now</button>
@@ -621,7 +628,7 @@
         const m = p.post.meta;
         const content = buildPost({
           when: new Date().toISOString().replace(/\.\d+Z$/, "Z"), ping: m.ping, image: m.image, imageAlt: m.image_alt,
-          text: p.post.text,
+          text: p.post.text, kept: m,
         });
         await putFile(`posts/${p.file}`, b64FromText(content), `Post ${p.file} now`, p.sha);
         toast("Sent to the bot");
@@ -633,7 +640,7 @@
 
   function startEdit(p) {
     const t = p.post.text;
-    state.editing = { file: p.file, sha: p.sha };
+    state.editing = { file: p.file, sha: p.sha, meta: p.post.meta };
     $("composeTitle").textContent = "Edit scheduled post";
     $("cancelEdit").hidden = false;
     const used = NETS.filter((n) => t[n.id]);
@@ -652,7 +659,7 @@
     setSeg("ping", "ping", p.post.meta.ping || "none");
     setSeg("whenMode", "whenMode", "later");
     $("whenInput").value = toLocalInput(p.post.when);
-    state.editing = { file: p.file, sha: p.sha };
+    state.editing = { file: p.file, sha: p.sha, meta: p.post.meta };
     refresh();
     showTab("compose");
     window.scrollTo({ top: 0, behavior: "smooth" });
